@@ -1,0 +1,27 @@
+# Non-secret configuration for AllsvenskanFantasy.
+# Your Fantasy Allsvenskan entry ID goes in .env (copy .env.example -> .env), not here.
+
+fantasy_allsvenskan:
+  base_url: "https://fantasy.allsvenskan.se/api"
+  user_agent: "Mozilla/5.0 (compatible; AllsvenskanFantasyTool/0.1; personal use)"
+  request_timeout_seconds: 15
+  # No documented rate limit; edge-cached responses observed. Be polite anyway.
+  min_seconds_between_requests: 0.5
+
+bolldata:
+  base_url: "https://bolldata.se/api"
+  user_agent: "Mozilla/5.0 (compatible; AllsvenskanFantasyTool/0.1; personal use)"
+  referer: "https://bolldata.se/"
+  request_timeout_seconds: 15
+  # robots.txt specifies Crawl-delay: 100 for User-agent: * -- respect it.
+  min_seconds_between_requests: 100
+
+database:
+  path: "data/db/allsvenskan_fantasy.sqlite"
+
+cache:
+  raw_response_dir: "data/raw_cache"
+
+season:
+  # bolldata.se's `season_name` query param for the current season.
+  current_season_name: "2026"
