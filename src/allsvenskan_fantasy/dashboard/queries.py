@@ -19,14 +19,77 @@ STATUS_LABELS = {
 }
 
 
-def get_player_explorer_df(conn: sqlite3.Connection) -> pd.DataFrame:
+def _display_name(first_name: str | None, second_name: str | None, web_name: str) -> str:
+    """One combined name field, 'R. Ure' style -- first initial + surname, falling
+    back to web_name when either part is missing (matches how fantasyguiden.se and
+    similar sites display names, rather than splitting first/last into columns).
+    """
+    first_name, second_name = (first_name or "").strip(), (second_name or "").strip()
+    if first_name and second_name:
+        return f"{first_name[0]}. {second_name}"
+    return second_name or first_name or web_name
+
+
+def get_player_form_df(
+    conn: sqlite3.Connection, window_mode: str = "season", n: int | None = None
+) -> pd.DataFrame:
+    """Rolling form over a window, computed from actual gameweek results rather than
+    relying on the Fantasy Allsvenskan API's own (fixed-window) `form` field.
+
+    window_mode: 'gameweeks' (last N calendar gameweeks, including 0-point rows for
+    games the player's team played but they didn't feature in) or 'games_played'
+    (last N gameweeks the player actually had minutes in, skipping absences) or
+    'season' (n is ignored, whole season).
+    """
+    rows = pd.read_sql_query(
+        "SELECT player_id, round, total_points, minutes FROM player_gameweek_stats ORDER BY player_id, round",
+        conn,
+    )
+    if rows.empty:
+        return pd.DataFrame(columns=["player_id", "form_points", "form_games"])
+
+    if window_mode == "games_played":
+        rows = rows[rows["minutes"] > 0]
+
+    if window_mode != "season" and n is not None:
+        rows = rows.groupby("player_id", group_keys=False).tail(n)
+
+    agg = rows.groupby("player_id").agg(form_points=("total_points", "mean"), form_games=("round", "count"))
+    return agg.reset_index()
+
+
+def get_player_advanced_totals_df(conn: sqlite3.Connection) -> pd.DataFrame:
+    """Season-to-date xG/xA totals per player, aggregated from bolldata.se match data
+    (see DATA_SOURCES.md). Only players successfully reconciled to a bolldata_player_id
+    will have rows here -- that's an expected coverage gap, not a bug.
+    """
+    df = pd.read_sql_query(
+        """
+        SELECT player_id, SUM(xg_shot) AS xg, SUM(xg_assist) AS xa
+        FROM player_advanced_stats
+        WHERE player_id IS NOT NULL
+        GROUP BY player_id
+        """,
+        conn,
+    )
+    # sqlite3/pandas can leave these as object dtype with Python None (rather than
+    # float NaN) when every summed row happened to be NULL -- force real floats so
+    # missing values render as blank, not the literal string "None", downstream.
+    df["xg"] = pd.to_numeric(df["xg"], errors="coerce")
+    df["xa"] = pd.to_numeric(df["xa"], errors="coerce")
+    return df
+
+
+def get_player_explorer_df(
+    conn: sqlite3.Connection, form_window_mode: str = "season", form_window_n: int | None = None
+) -> pd.DataFrame:
     df = pd.read_sql_query(
         """
         SELECT
             p.id, p.web_name, p.first_name, p.second_name,
             t.id AS team_id, t.name AS team_name, t.short_name AS team_short,
             p.element_type, p.now_cost, p.status, p.news,
-            p.chance_of_playing_next_round, p.total_points, p.form,
+            p.chance_of_playing_next_round, p.total_points,
             p.points_per_game, p.selected_by_percent, p.minutes
         FROM players p
         JOIN teams t ON t.id = p.team_id
@@ -37,8 +100,16 @@ def get_player_explorer_df(conn: sqlite3.Connection) -> pd.DataFrame:
     df["position"] = df["element_type"].map(POSITION_LABELS)
     df["price_m"] = df["now_cost"] / 10.0
     df["availability"] = df["status"].map(STATUS_LABELS).fillna(df["status"])
-    df["player_name"] = df["first_name"].fillna("") + " " + df["second_name"].fillna("")
-    df["player_name"] = df["player_name"].str.strip()
+    df["name"] = [
+        _display_name(fn, sn, wn) for fn, sn, wn in zip(df["first_name"], df["second_name"], df["web_name"])
+    ]
+
+    form = get_player_form_df(conn, form_window_mode, form_window_n)
+    df = df.merge(form, left_on="id", right_on="player_id", how="left")
+    df["form_points"] = df["form_points"].round(1)
+
+    advanced = get_player_advanced_totals_df(conn)
+    df = df.merge(advanced, left_on="id", right_on="player_id", how="left", suffixes=("", "_adv"))
     return df
 
 

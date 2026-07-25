@@ -141,4 +141,33 @@ def match_players(
                     else "no candidates on reconciled team",
                 }
             )
+
+    _resolve_auto_match_collisions(rows)
     return rows
+
+
+def _resolve_auto_match_collisions(rows: list[dict]) -> None:
+    """A bolldata player can only be one real person. Two fantasy players can each
+    independently score >= the confidence threshold against the same bolldata
+    candidate (e.g. two similarly-named teammates) -- without this, downstream code
+    that trusts every 'auto' row would non-deterministically link one or the other's
+    stats to the wrong player. Keep the higher-confidence claim as 'auto', demote the
+    rest to 'unmatched' (mutates rows in place).
+    """
+    by_bolldata_id: dict[int, list[dict]] = {}
+    for row in rows:
+        if row["match_method"] == "auto":
+            by_bolldata_id.setdefault(row["bolldata_player_id"], []).append(row)
+
+    for bolldata_id, claimants in by_bolldata_id.items():
+        if len(claimants) <= 1:
+            continue
+        claimants.sort(key=lambda r: r["match_confidence"], reverse=True)
+        winner = claimants[0]
+        for loser in claimants[1:]:
+            loser["match_method"] = "unmatched"
+            loser["notes"] = (
+                f"lost tie-break to fantasy_player_id={winner['fantasy_player_id']} "
+                f"(confidence {winner['match_confidence']} vs {loser['match_confidence']}) "
+                f"for the same bolldata player"
+            )

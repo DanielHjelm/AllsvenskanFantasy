@@ -83,3 +83,26 @@ def test_match_players_does_not_cross_match_between_teams():
     rows = match_players(fantasy_players, bolldata_players, {1: 482})
     assert rows[0]["match_method"] == "unmatched"
     assert rows[0]["notes"] == "no candidates on reconciled team"
+
+
+def test_match_players_resolves_collision_when_two_players_claim_the_same_bolldata_id():
+    # "B. Hegland" and "V. Bergh" both fuzzy-match a single bolldata candidate above
+    # threshold (the real bug this guards against) -- only the stronger claim should
+    # survive as 'auto'; the loser must not silently keep the same bolldata_player_id
+    # as an 'auto' match, or downstream code would link its stats to the wrong player.
+    fantasy_players = [
+        {"id": 167, "first_name": "Bo", "second_name": "Hegland", "web_name": "Hegland", "team_id": 1},
+        {"id": 443, "first_name": "Viktor", "second_name": "Bergh", "web_name": "Bergh", "team_id": 1},
+    ]
+    bolldata_players = [
+        {"bolldata_player_id": 15217, "bolldata_team_id": 482, "name": "B. Hegland", "first_name": "Bo", "last_name": "Hegland"},
+    ]
+    rows = match_players(fantasy_players, bolldata_players, {1: 482}, confidence_threshold=40.0)
+    by_id = {r["fantasy_player_id"]: r for r in rows}
+
+    auto_rows = [r for r in rows if r["match_method"] == "auto"]
+    assert len(auto_rows) == 1
+    assert auto_rows[0]["fantasy_player_id"] == 167  # exact name match wins
+
+    assert by_id[443]["match_method"] == "unmatched"
+    assert "lost tie-break" in by_id[443]["notes"]

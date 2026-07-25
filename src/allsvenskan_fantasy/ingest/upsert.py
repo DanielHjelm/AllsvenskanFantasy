@@ -87,16 +87,24 @@ def update_team_bolldata_ids(conn: sqlite3.Connection, fantasy_to_bolldata_team:
 
 
 def apply_player_id_map_to_advanced_stats(conn: sqlite3.Connection) -> int:
-    """Backfills player_advanced_stats.player_id for rows ingested before a match existed."""
+    """Backfills player_advanced_stats.player_id for rows ingested before a match existed.
+
+    Only trusts match_method IN ('auto', 'manual') -- 'unmatched' rows can still carry
+    a bolldata_player_id (the best-but-rejected candidate, kept for manual review), and
+    joining on those would silently link a player's stats to someone else entirely.
+    """
     cur = conn.execute(
         """
         UPDATE player_advanced_stats
         SET player_id = (
             SELECT fantasy_player_id FROM player_id_map
             WHERE player_id_map.bolldata_player_id = player_advanced_stats.bolldata_player_id
+              AND player_id_map.match_method IN ('auto', 'manual')
         )
         WHERE player_id IS NULL
-          AND bolldata_player_id IN (SELECT bolldata_player_id FROM player_id_map)
+          AND bolldata_player_id IN (
+              SELECT bolldata_player_id FROM player_id_map WHERE match_method IN ('auto', 'manual')
+          )
         """
     )
     return cur.rowcount

@@ -128,9 +128,14 @@ def refresh_advanced_stats(
         rows = transform.transform_advanced_stats(data, season_name)
         # resolve player_id inline where we already have a map, so freshly-ingested rows
         # aren't left NULL until the next reconciliation run
+        # only trust auto/manual matches -- see apply_player_id_map_to_advanced_stats
+        # docstring for why joining on rejected 'unmatched' candidates is unsafe
         id_map = {
             r["bolldata_player_id"]: r["fantasy_player_id"]
-            for r in conn.execute("SELECT fantasy_player_id, bolldata_player_id FROM player_id_map")
+            for r in conn.execute(
+                "SELECT fantasy_player_id, bolldata_player_id FROM player_id_map "
+                "WHERE match_method IN ('auto', 'manual')"
+            )
         }
         for row in rows:
             row["player_id"] = id_map.get(row["bolldata_player_id"])

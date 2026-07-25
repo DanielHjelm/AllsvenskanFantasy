@@ -15,6 +15,7 @@ Body face: IBM Plex Sans. Data face: IBM Plex Mono (tabular figures).
 """
 from __future__ import annotations
 
+import pandas as pd
 import streamlit as st
 
 PITCH_NIGHT = "#0B1512"
@@ -171,6 +172,38 @@ def scoreboard_row(cells: list[tuple[str, str]]) -> None:
         for value, label in cells
     )
     st.markdown(f'<div class="scoreboard-row">{items}</div>', unsafe_allow_html=True)
+
+
+_HEAT_RED = (231, 76, 60)
+_HEAT_NEUTRAL = (24, 40, 34)  # close to pitch-elevated, keeps mid-range values quiet
+_HEAT_GREEN = (46, 204, 113)
+
+
+def _lerp(a: tuple[int, int, int], b: tuple[int, int, int], t: float) -> str:
+    r = round(a[0] + (b[0] - a[0]) * t)
+    g = round(a[1] + (b[1] - a[1]) * t)
+    b_ = round(a[2] + (b[2] - a[2]) * t)
+    return f"rgb({r},{g},{b_})"
+
+
+def heat_color(pct: float) -> str:
+    """pct in [0,1], 0=worst (red) .. 0.5=neutral .. 1=best (green). Same semantic
+    green/red convention as the fixture difficulty heatmap, kept separate from the
+    brand amber accent -- this is functional color, not decoration.
+    """
+    if pd.isna(pct):
+        return ""
+    if pct <= 0.5:
+        return _lerp(_HEAT_RED, _HEAT_NEUTRAL, pct / 0.5)
+    return _lerp(_HEAT_NEUTRAL, _HEAT_GREEN, (pct - 0.5) / 0.5)
+
+
+def heat_style_column(series: pd.Series) -> list[str]:
+    """For use with pandas Styler.apply(heat_style_column, subset=[...]): ranks values
+    within the column (percentile) and returns a background-color per cell.
+    """
+    ranks = series.rank(pct=True, na_option="keep")
+    return [f"background-color: {heat_color(r)}; color: {CHALK};" for r in ranks]
 
 
 def nav_tile_html(title: str, desc: str, href: str) -> str:
