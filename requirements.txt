@@ -3,3 +3,6 @@ pyyaml
 python-dotenv
 rapidfuzz
 pytest
+streamlit
+pandas
+plotly

@@ -15,9 +15,12 @@ Built so far (see `DATA_SOURCES.md` for the research behind these choices):
   caching, rate limiting (bolldata.se's 100s crawl-delay is respected automatically), and a
   fuzzy-name player/team reconciliation step between the two sources.
 - **Backfill**: full current-season history pulled and verified.
+- **Dashboard (Phase 3)**: Streamlit app with a Player Explorer (sortable/filterable table) and
+  a Fixtures view (FDR-style difficulty heatmap, derived from goal difference per game so far
+  this season — a descriptive stat, not a model prediction).
 
-Not yet built: the Streamlit dashboard, the transfer planner, and the ML xP model. These follow
-in that order — see the phases in the project's original brief.
+Not yet built: squad import + transfer planner, the ML xP model, chip advisor, model insight
+view. These follow in that order — see the phases in the project's original brief.
 
 ## Setup
 
@@ -53,6 +56,14 @@ have changed (current data + the last couple of gameweeks) and is much faster.
 Data lands in `data/db/allsvenskan_fantasy.sqlite`. Raw API responses are cached under
 `data/raw_cache/` so re-running ingestion doesn't hit the sources unnecessarily.
 
+## Running the dashboard
+
+```bash
+streamlit run dashboard/Home.py
+```
+
+Opens at `http://localhost:8501`. Reads from the SQLite DB, so run ingestion first.
+
 ## Running tests
 
 ```bash
@@ -81,9 +92,17 @@ src/allsvenskan_fantasy/
     reconcile.py            # fuzzy player/team matching between sources
     upsert.py                # DB writes
     pipeline.py               # orchestrates the above
+  dashboard/
+    connection.py            # shared cached DB connection for Streamlit pages
+    queries.py                 # DB -> pandas DataFrame queries, no Streamlit imports (testable)
 scripts/
   ingest.py                # CLI: backfill / refresh
   verify_data_sources.py    # throwaway script confirming both APIs are reachable
+dashboard/
+  Home.py                  # Streamlit entry point
+  pages/
+    1_Player_Explorer.py
+    2_Fixtures.py
 tests/
 DATA_SOURCES.md            # Phase 0 research: what each source exposes, and why these two
 ```
