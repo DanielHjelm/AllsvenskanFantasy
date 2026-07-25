@@ -174,42 +174,55 @@ def scoreboard_row(cells: list[tuple[str, str]]) -> None:
     st.markdown(f'<div class="scoreboard-row">{items}</div>', unsafe_allow_html=True)
 
 
-# Five discrete tiers (worst -> best), muted enough for a dark background -- a
-# continuous red-to-green gradient made *any* above-average value glow bright green,
-# which was overwhelming on a table sorted best-first (every correlated column lit up
-# at once). Reusing a 5-tier quintile scale also matches the Fixtures difficulty
-# heatmap's visual language elsewhere in the app, instead of inventing a second system.
-_HEAT_TIER_COLORS = [
-    "#4A2A28",  # 1 -- bottom 20%, muted brick red
-    "#2E241F",  # 2 -- below average, faint red tint
-    None,  # 3 -- middle 20%, no override: let the row's own background show
-    "#1E2E24",  # 4 -- above average, faint green tint
-    "#2A4636",  # 5 -- top 20%, muted green
-]
+# Continuous gradient, muted enough for a dark background. Three earlier attempts
+# missed: a bright fully-saturated gradient made anything above-average glow neon
+# green; a discrete quintile-rank version collapsed magnitude entirely (an 8.8 and a
+# 3.2 both landed in the "top 20% by rank" bucket, since there's a long tail of
+# near-zero fringe players); a percentile-clipped (5th-95th) value scale over-clipped
+# the top for this specific right-skewed stat distribution (median pts/game 1.4, but
+# max a legitimate 8.8) -- everyone above the 95th percentile (~4.5) clamped to the
+# same full green. This uses the column's actual min/max, unclipped: two players who
+# scored similarly look similar, two who didn't, don't, and most players correctly
+# read as below-average-red since most players' actual returns genuinely are modest.
+_HEAT_RED = (122, 58, 52)
+_HEAT_NEUTRAL = (22, 36, 30)  # close to pitch-elevated, keeps mid-range values quiet
+_HEAT_GREEN = (52, 110, 74)
+
+
+def _lerp(a: tuple[int, int, int], b: tuple[int, int, int], t: float) -> str:
+    r = round(a[0] + (b[0] - a[0]) * t)
+    g = round(a[1] + (b[1] - a[1]) * t)
+    b_ = round(a[2] + (b[2] - a[2]) * t)
+    return f"rgb({r},{g},{b_})"
+
+
+def heat_color(t: float) -> str:
+    """t in [0,1] (this value's position between the column's robust low/high),
+    0=worst .. 0.5=middle-of-range .. 1=best.
+    """
+    if pd.isna(t):
+        return ""
+    if t <= 0.5:
+        return _lerp(_HEAT_NEUTRAL, _HEAT_RED, (0.5 - t) / 0.5)
+    return _lerp(_HEAT_NEUTRAL, _HEAT_GREEN, (t - 0.5) / 0.5)
 
 
 def heat_style_column(series: pd.Series) -> list[str]:
-    """For use with pandas Styler.apply(heat_style_column, subset=[...]): buckets
-    values into quintiles within the column and returns a background-color per cell.
-    NaN and columns with too few distinct values (common in small windows, e.g. many
-    players tied at 0 minutes) fall back to no styling rather than raising.
+    """For use with pandas Styler.apply(heat_style_column, subset=[...]): scales
+    values by their position between the column's actual min and max (not rank) and
+    returns a background-color per cell. NaN and columns with too little spread
+    (common in small windows, e.g. many players tied at 0 minutes) fall back to no
+    styling rather than raising.
     """
     numeric = pd.to_numeric(series, errors="coerce")
-    if numeric.notna().sum() < 5:
+    valid = numeric.dropna()
+    if len(valid) < 5:
         return ["" for _ in series]
-    try:
-        tiers = pd.qcut(numeric.rank(method="first"), 5, labels=False, duplicates="drop")
-    except ValueError:
+    lo, hi = valid.min(), valid.max()
+    if hi <= lo:
         return ["" for _ in series]
-
-    styles = []
-    for tier, value in zip(tiers, numeric):
-        if pd.isna(value) or pd.isna(tier):
-            styles.append("")
-            continue
-        color = _HEAT_TIER_COLORS[int(tier)]
-        styles.append(f"background-color: {color}; color: {CHALK};" if color else f"color: {CHALK};")
-    return styles
+    scaled = ((numeric - lo) / (hi - lo)).clip(0, 1)
+    return [f"background-color: {heat_color(t)}; color: {CHALK};" if pd.notna(t) else "" for t in scaled]
 
 
 def nav_tile_html(title: str, desc: str, href: str) -> str:
