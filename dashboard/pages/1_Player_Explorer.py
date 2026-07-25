@@ -7,16 +7,27 @@ import streamlit as st
 
 from allsvenskan_fantasy.dashboard.connection import get_dashboard_connection
 from allsvenskan_fantasy.dashboard.queries import get_player_explorer_df
+from allsvenskan_fantasy.dashboard.style import CHALK, PITCH_ELEVATED, SAGE, inject_css, page_header
 
 st.set_page_config(page_title="Player Explorer", page_icon="🔎", layout="wide")
+inject_css()
+page_header("463 PLAYERS · 16 CLUBS", "Player Explorer", "Sort, filter, and scan the full Allsvenskan player pool.")
+
+POSITION_COLORS = {"GKP": "#F4B400", "DEF": "#6FA8DC", "MID": "#8FA69B", "FWD": "#FF5A36"}
+STATUS_COLORS = {
+    "Available": "#8FA69B",
+    "Doubtful": "#F4B400",
+    "Injured": "#FF5A36",
+    "Suspended": "#FF5A36",
+    "Unavailable": "#FF5A36",
+    "Not registered": SAGE,
+}
 
 
 @st.cache_data(ttl=300)
 def load_players():
     return get_player_explorer_df(get_dashboard_connection())
 
-
-st.title("🔎 Player Explorer")
 
 df = load_players()
 
@@ -46,7 +57,11 @@ filtered = filtered[(filtered["price_m"] >= price_range[0]) & (filtered["price_m
 if availability:
     filtered = filtered[filtered["availability"].isin(availability)]
 
-st.caption(f"{len(filtered)} of {len(df)} players")
+st.markdown(
+    f'<div style="font-family:\'IBM Plex Mono\',monospace;color:{SAGE};font-size:0.85rem;'
+    f'margin-bottom:0.6rem;">SHOWING {len(filtered)} OF {len(df)} PLAYERS</div>',
+    unsafe_allow_html=True,
+)
 
 display = filtered[
     [
@@ -68,16 +83,32 @@ display = filtered[
         "availability": "Status",
         "news": "News",
     }
-)
+).sort_values("Points", ascending=False)
+
+
+def _style_pos(val: str) -> str:
+    color = POSITION_COLORS.get(val, CHALK)
+    return f"color: {color}; font-weight: 600; background-color: {PITCH_ELEVATED};"
+
+
+def _style_status(val: str) -> str:
+    color = STATUS_COLORS.get(val, CHALK)
+    return f"color: {color};"
+
+
+styler = display.style.map(_style_pos, subset=["Pos"]).map(_style_status, subset=["Status"])
 
 st.dataframe(
-    display.sort_values("Points", ascending=False),
+    styler,
     use_container_width=True,
     hide_index=True,
     column_config={
         "Price (M)": st.column_config.NumberColumn(format="%.1f"),
         "Owned %": st.column_config.NumberColumn(format="%.1f%%"),
         "Form": st.column_config.NumberColumn(format="%.1f"),
+        "Pts/Game": st.column_config.NumberColumn(format="%.1f"),
+        "Points": st.column_config.NumberColumn(format="%d"),
+        "Minutes": st.column_config.NumberColumn(format="%d"),
     },
     height=600,
 )

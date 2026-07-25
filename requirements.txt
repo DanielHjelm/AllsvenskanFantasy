@@ -6,3 +6,4 @@ pytest
 streamlit
 pandas
 plotly
+watchdog
