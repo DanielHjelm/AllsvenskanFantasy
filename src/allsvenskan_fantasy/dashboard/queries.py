@@ -30,11 +30,25 @@ def _display_name(first_name: str | None, second_name: str | None, web_name: str
     return second_name or first_name or web_name
 
 
+def _apply_window(rows: pd.DataFrame, window_mode: str, n: int | None, minutes_col: str) -> pd.DataFrame:
+    """Shared windowing rule for both player_gameweek_stats and player_advanced_stats:
+    'games_played' first drops rows where the player didn't feature at all, then both
+    modes keep each player's last N rows (rows must already be ordered chronologically
+    per player -- see the ORDER BY in each caller's query).
+    """
+    if window_mode == "games_played":
+        rows = rows[rows[minutes_col] > 0]
+    if window_mode != "season" and n is not None:
+        rows = rows.groupby("player_id", group_keys=False).tail(n)
+    return rows
+
+
 def get_player_form_df(
     conn: sqlite3.Connection, window_mode: str = "season", n: int | None = None
 ) -> pd.DataFrame:
-    """Rolling form over a window, computed from actual gameweek results rather than
-    relying on the Fantasy Allsvenskan API's own (fixed-window) `form` field.
+    """Points/minutes within a window, computed from actual gameweek results rather
+    than relying on the Fantasy Allsvenskan API's own (fixed-window) `form` and
+    `points_per_game` fields, so the dashboard's window selector actually changes them.
 
     window_mode: 'gameweeks' (last N calendar gameweeks, including 0-point rows for
     games the player's team played but they didn't feature in) or 'games_played'
@@ -45,39 +59,53 @@ def get_player_form_df(
         "SELECT player_id, round, total_points, minutes FROM player_gameweek_stats ORDER BY player_id, round",
         conn,
     )
+    empty_cols = ["player_id", "points_total", "points_per_game", "minutes_total", "games"]
     if rows.empty:
-        return pd.DataFrame(columns=["player_id", "form_points", "form_games"])
+        return pd.DataFrame(columns=empty_cols)
 
-    if window_mode == "games_played":
-        rows = rows[rows["minutes"] > 0]
+    rows = _apply_window(rows, window_mode, n, "minutes")
+    if rows.empty:
+        return pd.DataFrame(columns=empty_cols)
 
-    if window_mode != "season" and n is not None:
-        rows = rows.groupby("player_id", group_keys=False).tail(n)
-
-    agg = rows.groupby("player_id").agg(form_points=("total_points", "mean"), form_games=("round", "count"))
+    agg = rows.groupby("player_id").agg(
+        points_total=("total_points", "sum"),
+        points_per_game=("total_points", "mean"),
+        minutes_total=("minutes", "sum"),
+        games=("round", "count"),
+    )
     return agg.reset_index()
 
 
-def get_player_advanced_totals_df(conn: sqlite3.Connection) -> pd.DataFrame:
-    """Season-to-date xG/xA totals per player, aggregated from bolldata.se match data
-    (see DATA_SOURCES.md). Only players successfully reconciled to a bolldata_player_id
+def get_player_advanced_totals_df(
+    conn: sqlite3.Connection, window_mode: str = "season", n: int | None = None
+) -> pd.DataFrame:
+    """xG/xA within a window, aggregated from bolldata.se match data (see
+    DATA_SOURCES.md). Only players successfully reconciled to a bolldata_player_id
     will have rows here -- that's an expected coverage gap, not a bug.
     """
-    df = pd.read_sql_query(
+    rows = pd.read_sql_query(
         """
-        SELECT player_id, SUM(xg_shot) AS xg, SUM(xg_assist) AS xa
+        SELECT player_id, gameweek, xg_shot, xg_assist, minutes_on_field
         FROM player_advanced_stats
         WHERE player_id IS NOT NULL
-        GROUP BY player_id
+        ORDER BY player_id, gameweek
         """,
         conn,
     )
+    if rows.empty:
+        return pd.DataFrame(columns=["player_id", "xg", "xa"])
+
+    rows = _apply_window(rows, window_mode, n, "minutes_on_field")
+    if rows.empty:
+        return pd.DataFrame(columns=["player_id", "xg", "xa"])
+
+    agg = rows.groupby("player_id").agg(xg=("xg_shot", "sum"), xa=("xg_assist", "sum")).reset_index()
     # sqlite3/pandas can leave these as object dtype with Python None (rather than
     # float NaN) when every summed row happened to be NULL -- force real floats so
     # missing values render as blank, not the literal string "None", downstream.
-    df["xg"] = pd.to_numeric(df["xg"], errors="coerce")
-    df["xa"] = pd.to_numeric(df["xa"], errors="coerce")
-    return df
+    agg["xg"] = pd.to_numeric(agg["xg"], errors="coerce")
+    agg["xa"] = pd.to_numeric(agg["xa"], errors="coerce")
+    return agg
 
 
 def get_player_explorer_df(
@@ -89,8 +117,7 @@ def get_player_explorer_df(
             p.id, p.web_name, p.first_name, p.second_name,
             t.id AS team_id, t.name AS team_name, t.short_name AS team_short,
             p.element_type, p.now_cost, p.status, p.news,
-            p.chance_of_playing_next_round, p.total_points,
-            p.points_per_game, p.selected_by_percent, p.minutes
+            p.chance_of_playing_next_round, p.selected_by_percent
         FROM players p
         JOIN teams t ON t.id = p.team_id
         WHERE p.removed = 0
@@ -104,11 +131,16 @@ def get_player_explorer_df(
         _display_name(fn, sn, wn) for fn, sn, wn in zip(df["first_name"], df["second_name"], df["web_name"])
     ]
 
+    # Points, minutes, xG and xA all come from the selected window, not season totals
+    # -- so switching the window control actually changes every one of these columns.
     form = get_player_form_df(conn, form_window_mode, form_window_n)
     df = df.merge(form, left_on="id", right_on="player_id", how="left")
-    df["form_points"] = df["form_points"].round(1)
+    df["points_per_game"] = df["points_per_game"].round(1)
+    df["points_total"] = df["points_total"].fillna(0).astype(int)
+    df["minutes_total"] = df["minutes_total"].fillna(0).astype(int)
+    df["games"] = df["games"].fillna(0).astype(int)
 
-    advanced = get_player_advanced_totals_df(conn)
+    advanced = get_player_advanced_totals_df(conn, form_window_mode, form_window_n)
     df = df.merge(advanced, left_on="id", right_on="player_id", how="left", suffixes=("", "_adv"))
     return df
 

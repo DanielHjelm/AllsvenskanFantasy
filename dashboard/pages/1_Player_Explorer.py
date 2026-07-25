@@ -22,7 +22,7 @@ STATUS_COLORS = {
     "Unavailable": "#FF5A36",
     "Not registered": SAGE,
 }
-HEAT_COLUMNS = ["Form", "Points", "Pts/Game", "Owned %", "xG", "xA"]
+HEAT_COLUMNS = ["Points", "Pts/Game", "Owned %", "xG", "xA"]
 
 
 @st.cache_data(ttl=300)
@@ -64,7 +64,7 @@ with st.sidebar:
         value=(float(df["price_m"].min()), float(df["price_m"].max())),
         step=0.1,
     )
-    min_minutes = st.number_input("Min minutes played", min_value=0, value=0, step=90)
+    min_minutes = st.number_input("Min minutes played (in window)", min_value=0, value=0, step=90)
     availability = st.multiselect("Availability", options=sorted(df["availability"].unique()), default=[])
 
 filtered = df.copy()
@@ -75,7 +75,7 @@ if positions:
 if teams:
     filtered = filtered[filtered["team_name"].isin(teams)]
 filtered = filtered[(filtered["price_m"] >= price_range[0]) & (filtered["price_m"] <= price_range[1])]
-filtered = filtered[filtered["minutes"] >= min_minutes]
+filtered = filtered[filtered["minutes_total"] >= min_minutes]
 if availability:
     filtered = filtered[filtered["availability"].isin(availability)]
 
@@ -87,8 +87,8 @@ st.markdown(
 
 display = filtered[
     [
-        "name", "team_short", "position", "price_m", "form_points", "total_points", "points_per_game",
-        "selected_by_percent", "xg", "xa", "minutes", "availability", "news",
+        "name", "team_short", "position", "price_m", "points_per_game", "points_total",
+        "selected_by_percent", "xg", "xa", "minutes_total", "games", "availability", "news",
     ]
 ].rename(
     columns={
@@ -96,17 +96,17 @@ display = filtered[
         "team_short": "Team",
         "position": "Pos",
         "price_m": "Price (M)",
-        "form_points": "Form",
-        "total_points": "Points",
         "points_per_game": "Pts/Game",
+        "points_total": "Points",
         "selected_by_percent": "Owned %",
         "xg": "xG",
         "xa": "xA",
-        "minutes": "Minutes",
+        "minutes_total": "Minutes",
+        "games": "GP",
         "availability": "Status",
         "news": "News",
     }
-).sort_values("Form", ascending=False)
+).sort_values("Pts/Game", ascending=False)
 
 
 def _style_pos(val: str) -> str:
@@ -130,10 +130,10 @@ st.dataframe(
     column_config={
         "Price (M)": st.column_config.NumberColumn(format="%.1f"),
         "Owned %": st.column_config.NumberColumn(format="%.1f%%"),
-        "Form": st.column_config.NumberColumn(format="%.1f"),
         "Pts/Game": st.column_config.NumberColumn(format="%.1f"),
         "Points": st.column_config.NumberColumn(format="%d"),
         "Minutes": st.column_config.NumberColumn(format="%d"),
+        "GP": st.column_config.NumberColumn(format="%d"),
         "xG": st.column_config.NumberColumn(format="%.2f"),
         "xA": st.column_config.NumberColumn(format="%.2f"),
     },
@@ -141,6 +141,8 @@ st.dataframe(
 )
 
 st.caption(
-    "xG/xA are season totals from bolldata.se, matched to Fantasy Allsvenskan players by "
-    "name -- blank means that player couldn't be matched yet (see player_id_map)."
+    "Points, Minutes, GP, xG and xA all reflect the form window selected above -- "
+    "\"Whole season\" shows season totals, the other two modes show only that window. "
+    "xG/xA come from bolldata.se, matched to Fantasy Allsvenskan players by name -- "
+    "blank means that player couldn't be matched yet (see player_id_map)."
 )
