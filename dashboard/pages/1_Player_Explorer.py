@@ -22,7 +22,7 @@ STATUS_COLORS = {
     "Unavailable": "#FF5A36",
     "Not registered": SAGE,
 }
-HEAT_COLUMNS = ["Points", "Pts/Game", "Owned %", "xG", "xA"]
+HEAT_COLUMNS = ["Points", "Pts/Game", "Min/Game", "xG", "xA"]
 
 
 @st.cache_data(ttl=300)
@@ -88,7 +88,7 @@ st.markdown(
 display = filtered[
     [
         "name", "team_short", "position", "price_m", "points_per_game", "points_total",
-        "selected_by_percent", "xg", "xa", "minutes_total", "games", "availability", "news",
+        "xg", "xa", "minutes_total", "minutes_per_game", "games", "availability", "news",
     ]
 ].rename(
     columns={
@@ -98,10 +98,10 @@ display = filtered[
         "price_m": "Price (M)",
         "points_per_game": "Pts/Game",
         "points_total": "Points",
-        "selected_by_percent": "Owned %",
         "xg": "xG",
         "xa": "xA",
         "minutes_total": "Minutes",
+        "minutes_per_game": "Min/Game",
         "games": "GP",
         "availability": "Status",
         "news": "News",
@@ -129,10 +129,10 @@ st.dataframe(
     hide_index=True,
     column_config={
         "Price (M)": st.column_config.NumberColumn(format="%.1f"),
-        "Owned %": st.column_config.NumberColumn(format="%.1f%%"),
         "Pts/Game": st.column_config.NumberColumn(format="%.1f"),
         "Points": st.column_config.NumberColumn(format="%d"),
         "Minutes": st.column_config.NumberColumn(format="%d"),
+        "Min/Game": st.column_config.NumberColumn(format="%d"),
         "GP": st.column_config.NumberColumn(format="%d"),
         "xG": st.column_config.NumberColumn(format="%.2f"),
         "xA": st.column_config.NumberColumn(format="%.2f"),
@@ -141,8 +141,9 @@ st.dataframe(
 )
 
 st.caption(
-    "Points, Minutes, GP, xG and xA all reflect the form window selected above -- "
+    "Points, Minutes, Min/Game, GP, xG and xA all reflect the form window selected above -- "
     "\"Whole season\" shows season totals, the other two modes show only that window. "
-    "xG/xA come from bolldata.se, matched to Fantasy Allsvenskan players by name -- "
+    "Cell shading is quintile-based within the currently filtered players, not a fixed "
+    "scale. xG/xA come from bolldata.se, matched to Fantasy Allsvenskan players by name -- "
     "blank means that player couldn't be matched yet (see player_id_map)."
 )

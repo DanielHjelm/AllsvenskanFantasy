@@ -174,36 +174,42 @@ def scoreboard_row(cells: list[tuple[str, str]]) -> None:
     st.markdown(f'<div class="scoreboard-row">{items}</div>', unsafe_allow_html=True)
 
 
-_HEAT_RED = (231, 76, 60)
-_HEAT_NEUTRAL = (24, 40, 34)  # close to pitch-elevated, keeps mid-range values quiet
-_HEAT_GREEN = (46, 204, 113)
-
-
-def _lerp(a: tuple[int, int, int], b: tuple[int, int, int], t: float) -> str:
-    r = round(a[0] + (b[0] - a[0]) * t)
-    g = round(a[1] + (b[1] - a[1]) * t)
-    b_ = round(a[2] + (b[2] - a[2]) * t)
-    return f"rgb({r},{g},{b_})"
-
-
-def heat_color(pct: float) -> str:
-    """pct in [0,1], 0=worst (red) .. 0.5=neutral .. 1=best (green). Same semantic
-    green/red convention as the fixture difficulty heatmap, kept separate from the
-    brand amber accent -- this is functional color, not decoration.
-    """
-    if pd.isna(pct):
-        return ""
-    if pct <= 0.5:
-        return _lerp(_HEAT_RED, _HEAT_NEUTRAL, pct / 0.5)
-    return _lerp(_HEAT_NEUTRAL, _HEAT_GREEN, (pct - 0.5) / 0.5)
+# Five discrete tiers (worst -> best), muted enough for a dark background -- a
+# continuous red-to-green gradient made *any* above-average value glow bright green,
+# which was overwhelming on a table sorted best-first (every correlated column lit up
+# at once). Reusing a 5-tier quintile scale also matches the Fixtures difficulty
+# heatmap's visual language elsewhere in the app, instead of inventing a second system.
+_HEAT_TIER_COLORS = [
+    "#4A2A28",  # 1 -- bottom 20%, muted brick red
+    "#2E241F",  # 2 -- below average, faint red tint
+    None,  # 3 -- middle 20%, no override: let the row's own background show
+    "#1E2E24",  # 4 -- above average, faint green tint
+    "#2A4636",  # 5 -- top 20%, muted green
+]
 
 
 def heat_style_column(series: pd.Series) -> list[str]:
-    """For use with pandas Styler.apply(heat_style_column, subset=[...]): ranks values
-    within the column (percentile) and returns a background-color per cell.
+    """For use with pandas Styler.apply(heat_style_column, subset=[...]): buckets
+    values into quintiles within the column and returns a background-color per cell.
+    NaN and columns with too few distinct values (common in small windows, e.g. many
+    players tied at 0 minutes) fall back to no styling rather than raising.
     """
-    ranks = series.rank(pct=True, na_option="keep")
-    return [f"background-color: {heat_color(r)}; color: {CHALK};" for r in ranks]
+    numeric = pd.to_numeric(series, errors="coerce")
+    if numeric.notna().sum() < 5:
+        return ["" for _ in series]
+    try:
+        tiers = pd.qcut(numeric.rank(method="first"), 5, labels=False, duplicates="drop")
+    except ValueError:
+        return ["" for _ in series]
+
+    styles = []
+    for tier, value in zip(tiers, numeric):
+        if pd.isna(value) or pd.isna(tier):
+            styles.append("")
+            continue
+        color = _HEAT_TIER_COLORS[int(tier)]
+        styles.append(f"background-color: {color}; color: {CHALK};" if color else f"color: {CHALK};")
+    return styles
 
 
 def nav_tile_html(title: str, desc: str, href: str) -> str:

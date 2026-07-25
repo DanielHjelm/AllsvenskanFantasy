@@ -139,6 +139,7 @@ def get_player_explorer_df(
     df["points_total"] = df["points_total"].fillna(0).astype(int)
     df["minutes_total"] = df["minutes_total"].fillna(0).astype(int)
     df["games"] = df["games"].fillna(0).astype(int)
+    df["minutes_per_game"] = (df["minutes_total"] / df["games"].replace(0, float("nan"))).round(0)
 
     advanced = get_player_advanced_totals_df(conn, form_window_mode, form_window_n)
     df = df.merge(advanced, left_on="id", right_on="player_id", how="left", suffixes=("", "_adv"))
